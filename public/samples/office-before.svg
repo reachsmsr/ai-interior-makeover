@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <rect width="1200" height="500" fill="#cbd5e1"/>
+  <rect y="500" width="1200" height="250" fill="#64748b"/>
+  <!-- Desk facing away from glare -->
+  <rect x="300" y="390" width="600" height="22" rx="4" fill="#334155"/>
+  <rect x="325" y="412" width="20" height="145" fill="#1e293b"/>
+  <rect x="855" y="412" width="20" height="145" fill="#1e293b"/>
+  <!-- Monitor -->
+  <rect x="510" y="255" width="180" height="110" rx="6" fill="#0f172a"/>
+  <rect x="590" y="365" width="20" height="25" fill="#334155"/>
+  <!-- Loose cables -->
+  <path d="M540,412 Q500,480 560,520 T530,570" fill="none" stroke="#0f172a" stroke-width="4"/>
+  <path d="M640,412 Q680,470 620,530" fill="none" stroke="#0f172a" stroke-width="4"/>
+</svg>

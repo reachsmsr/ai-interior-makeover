@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750">
+  <defs>
+    <linearGradient id="wallCold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+    <linearGradient id="floorCold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+  </defs>
+  <!-- Back Wall & Floor -->
+  <rect width="1200" height="500" fill="url(#wallCold)"/>
+  <polygon points="0,500 1200,500 1200,750 0,750" fill="url(#floorCold)"/>
+  <!-- Harsh Ceiling Fluorescent Light -->
+  <rect x="440" y="18" width="320" height="22" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+  <polygon points="440,40 760,40 940,360 260,360" fill="#ffffff" opacity="0.16"/>
+  <!-- Window with plain blinds -->
+  <rect x="480" y="95" width="240" height="220" fill="#e2e8f0" stroke="#64748b" stroke-width="8"/>
+  <line x1="480" y1="140" x2="720" y2="140" stroke="#94a3b8" stroke-width="3"/>
+  <line x1="480" y1="185" x2="720" y2="185" stroke="#94a3b8" stroke-width="3"/>
+  <line x1="480" y1="230" x2="720" y2="230" stroke="#94a3b8" stroke-width="3"/>
+  <line x1="480" y1="275" x2="720" y2="275" stroke="#94a3b8" stroke-width="3"/>
+  <!-- Plain Bed pushed in corner -->
+  <rect x="70" y="380" width="390" height="170" rx="8" fill="#475569"/>
+  <rect x="85" y="355" width="360" height="75" rx="10" fill="#cbd5e1"/>
+  <rect x="95" y="340" width="95" height="45" rx="8" fill="#f1f5f9"/>
+  <rect x="70" y="300" width="24" height="250" rx="4" fill="#334155"/>
+  <!-- Clutter on floor -->
+  <rect x="220" y="575" width="90" height="55" rx="6" fill="#334155" transform="rotate(-8 220 575)"/>
+  <rect x="330" y="600" width="60" height="40" rx="4" fill="#94a3b8" transform="rotate(12 330 600)"/>
+  <!-- Basic Desk on right -->
+  <rect x="760" y="390" width="350" height="20" rx="4" fill="#334155"/>
+  <rect x="780" y="410" width="18" height="140" fill="#1e293b"/>
+  <rect x="1075" y="410" width="18" height="140" fill="#1e293b"/>
+  <!-- Laptop & tangled wires -->
+  <rect x="870" y="335" width="120" height="55" rx="4" fill="#0f172a"/>
+  <path d="M890,410 Q860,470 910,510 T880,560" fill="none" stroke="#0f172a" stroke-width="4"/>
+  <!-- Office chair -->
+  <rect x="885" y="420" width="90" height="90" rx="12" fill="#1e293b"/>
+  <rect x="922" y="510" width="16" height="65" fill="#334155"/>
+  <rect x="885" y="570" width="90" height="10" rx="5" fill="#1e293b"/>
+</svg>
