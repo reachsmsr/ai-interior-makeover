@@ -2,9 +2,9 @@
 
 ## Product intent & audience
 
-- Room makeover / interior design app built in Next.js ("Makeover Studio"). Users upload a room photo and get an AI-powered room audit and redesign plan.
-- Core flow (from an external Antigravity implementation plan the user is resuming): checkpoints — CP2 = live Gemini Vision room audit via `/api/analyze`; CP3 = `/api/redesign` generating an "After" room image with a "Tweak This" follow-up loop.
-- Audience: likely consumers/DIY redecorators; features include Renter Mode (no permanent changes), budget tier (budget-aware pricing), and voice-prompt input.
+- Room makeover / interior design app in Next.js ("Makeover Studio"). Users upload a room photo and get an AI room audit plus a redesign.
+- Resuming from an external Antigravity plan with checkpoints: CP2 = Gemini Vision audit via `/api/analyze` (done); CP3 = `/api/redesign` "After" image + "Tweak This" loop (done); CP4 = n8n "Send Makeover Kit" hookup (next).
+- Audience: consumers/DIY redecorators; features include Renter Mode, budget tier, and voice-prompt input.
 
 ## Brand personality & voice
 
@@ -12,19 +12,20 @@
 
 ## Visual design & UX direction
 
-- Studio page with photo upload → generated audit card showing scores, color swatches, diagnosis, and a Keep/Move/Buy action plan.
-- Action plan items include Pinterest inspiration links and shopping links.
-- Graceful fallback UX: without a `GEMINI_API_KEY`, the studio renders a curated sample audit with a banner prompting key setup in `.env.local`.
-- Interactive "Tweak This" refinement loop planned for the redesign (CP3).
+- Studio page: photo upload → audit card (scores, color swatches, diagnosis, Keep/Move/Buy plan with Pinterest/shopping links).
+- Compare Before/After slider shows AI-rendered "After" image; spinner veil with "Painting your After image..." while generating (10–20s typical).
+- "Tweak This" refine bar under slider re-renders the image with the tweak directly (no full audit rerun); button disables while rendering.
+- Graceful fallbacks: sample audit without a Gemini key (with `.env.local` setup banner); sample "After" image with explanatory banner if image generation fails.
 
 ## Decisions, constraints & rationale
 
-- AI backend: Google Gemini Vision via Next.js API routes (`/api/analyze`); key stored in `.env.local` as `GEMINI_API_KEY` — never hardcode; keep secure.
-- Renter Mode, budget tier, and voice prompt are all passed into the AI prompt so analysis respects them.
-- Checkpoint 2 verified complete (build compiles cleanly); CP3 is the agreed next step.
+- AI backend: Google Gemini via Next.js API routes — `/api/analyze` (audit) and `/api/redesign` (image generation + tweaks). Renter-Safe Mode respected in rendering: no permanent wall changes, only reversible items (rugs, lighting, plants, furniture).
+- `GEMINI_API_KEY` stored in `.env.local` — never hardcode; uploaded photos go only to Gemini calls.
+- User photo is sent to the image model with the audit's design direction; tweaks preserve camera angle and layout.
+- CP3 verified to compile; live image generation untested without a user key.
 
 ## Open questions & assumptions
 
-- Assumed user wants to continue from CP2 (done) straight into CP3 (`/api/redesign` + Tweak This loop) — confirmation pending.
-- Exact image-generation model/provider for CP3 not yet decided.
-- Voice prompt capture UX details beyond passing text to the API are unspecified.
+- CP3 image flow needs live verification once the user's key is set; watch for preview issues.
+- CP4 (n8n "Send Makeover Kit") is next per plan — webhook/automation details not yet specified.
+- Voice prompt capture UX details beyond passing text to the API remain unspecified.

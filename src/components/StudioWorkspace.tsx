@@ -102,6 +102,15 @@ export function StudioWorkspace() {
   const [voicePrompt, setVoicePrompt] = useState<string>("");
   const [tweakText, setTweakText] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [isRenderingImage, setIsRenderingImage] = useState<boolean>(false);
+  const [generatedAfterImage, setGeneratedAfterImage] = useState<string | null>(
+    null
+  );
+  const [imageMeta, setImageMeta] = useState<{
+    source: "gemini" | "no_key" | "fallback" | null;
+    model?: string;
+    warning?: string;
+  }>({ source: null });
   const [showN8nModal, setShowN8nModal] = useState<boolean>(false);
   const [analysisMeta, setAnalysisMeta] = useState<{
     source: "gemini" | "no_key" | "fallback" | "sample";
@@ -160,10 +169,56 @@ export function StudioWorkspace() {
     });
   };
 
+  const renderAfterImage = async (
+    result: MakeoverResult,
+    tweak?: string
+  ): Promise<void> => {
+    setIsRenderingImage(true);
+    try {
+      const res = await fetch("/api/redesign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomImage: result.beforeImage,
+          imageGenerationPrompt: result.imageGenerationPrompt,
+          tweak,
+          styleLabel: result.styleLabel,
+          renterMode: result.renterMode,
+        }),
+      });
+      const data = await res.json();
+      if (data?.source === "gemini" && data?.imageDataUrl) {
+        setImageMeta({ source: "gemini", model: data.model });
+        setGeneratedAfterImage(data.imageDataUrl);
+        setActiveResult((prev) =>
+          prev.id === result.id
+            ? { ...prev, afterImage: data.imageDataUrl }
+            : prev
+        );
+      } else {
+        setImageMeta({
+          source: data?.source === "no_key" ? "no_key" : "fallback",
+          warning:
+            data?.warning ||
+            "Could not generate the After image. Showing the curated sample rendering.",
+        });
+      }
+    } catch {
+      setImageMeta({
+        source: "fallback",
+        warning: "Could not reach /api/redesign. Showing the curated sample rendering.",
+      });
+    } finally {
+      setIsRenderingImage(false);
+    }
+  };
+
   const runPreviewMakeover = async (customNote?: string) => {
     setStudioStep(3);
     setRevealTab("audit");
     setIsGenerating(true);
+    setGeneratedAfterImage(null);
+    setImageMeta({ source: null });
 
     const chosenStyle =
       STYLE_PRESETS.find((s) => s.id === styleId)?.label ?? "Modern Tradition";
@@ -172,6 +227,8 @@ export function StudioWorkspace() {
     const effectiveStyle = pinterestVibeImage ? "Pinterest Moodboard" : chosenStyle;
     const effectiveRoomName = uploadedRoomImage ? "Uploaded Room" : sample.name;
     const note = customNote || voicePrompt;
+
+    let analysisResult: MakeoverResult;
 
     try {
       const res = await fetch("/api/analyze", {
@@ -197,7 +254,7 @@ export function StudioWorkspace() {
           usedRoomPhoto: Boolean(data.usedRoomPhoto),
           usedMoodboard: Boolean(data.usedMoodboard),
         });
-        setActiveResult({
+        analysisResult = {
           id: `${sample.id}-${Date.now()}`,
           roomName: effectiveRoomName,
           beforeImage: uploadedRoomImage ?? sample.beforeImage,
@@ -215,7 +272,7 @@ export function StudioWorkspace() {
           recommendedPalette: data.analysis.recommendedPalette,
           actionPlan: data.analysis.actionPlan,
           imageGenerationPrompt: data.analysis.imageGenerationPrompt,
-        });
+        };
       } else {
         setAnalysisMeta({
           source: data?.source === "no_key" ? "no_key" : "fallback",
@@ -223,7 +280,7 @@ export function StudioWorkspace() {
             data?.warning ||
             "Showing curated sample audit. Check your GEMINI_API_KEY in .env.local.",
         });
-        setActiveResult({
+        analysisResult = {
           ...sample.result,
           id: `${sample.id}-${Date.now()}`,
           roomName: effectiveRoomName,
@@ -238,14 +295,14 @@ export function StudioWorkspace() {
                 renterMode ? "Renter-Safe" : "Full Heritage"
               } mode (${chosenStyle}). ${sample.result.summary}`
             : sample.result.summary,
-        });
+        };
       }
     } catch {
       setAnalysisMeta({
         source: "fallback",
         warning: "Could not reach /api/analyze. Showing curated preview audit.",
       });
-      setActiveResult({
+      analysisResult = {
         ...sample.result,
         id: `${sample.id}-${Date.now()}`,
         roomName: effectiveRoomName,
@@ -255,10 +312,12 @@ export function StudioWorkspace() {
         styleLabel: pinterestVibeImage ? "Pinterest Vibe" : chosenStyle,
         renterMode,
         budgetTier,
-      });
-    } finally {
-      setIsGenerating(false);
+      };
     }
+
+    setIsGenerating(false);
+    setActiveResult(analysisResult);
+    void renderAfterImage(analysisResult, note || undefined);
   };
 
   const scrollToStudio = () => {
@@ -946,15 +1005,31 @@ export function StudioWorkspace() {
                     afterImage={activeResult.afterImage}
                     styleLabel={activeResult.styleLabel}
                     renterMode={activeResult.renterMode}
+                    isRendering={isRenderingImage}
                   />
+
+                  {imageMeta.source === "gemini" && !isRenderingImage && (
+                    <p className="border border-[#3E4642]/25 bg-[#3E4642]/8 px-4 py-2 text-[11px] text-[#3E4642]">
+                      After image generated live by {imageMeta.model}. Drag the
+                      slider to compare.
+                    </p>
+                  )}
+
+                  {(imageMeta.source === "no_key" || imageMeta.source === "fallback") &&
+                    !isRenderingImage && (
+                      <p className="border border-[#B89364]/45 bg-[#B89364]/12 px-4 py-2 text-[11px] text-[#593C2C]">
+                        <strong>Preview Rendering:</strong> {imageMeta.warning}
+                      </p>
+                    )}
 
                   {/* Clean Refine Bar */}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (!tweakText.trim()) return;
-                      runPreviewMakeover(tweakText.trim());
+                      if (!tweakText.trim() || isRenderingImage) return;
+                      const tweak = tweakText.trim();
                       setTweakText("");
+                      void renderAfterImage(activeResult, tweak);
                     }}
                     className="flex flex-col gap-2 border border-[#2E2925]/12 bg-[#FCF9F6] p-3 sm:flex-row sm:items-center"
                   >
@@ -964,15 +1039,16 @@ export function StudioWorkspace() {
                         type="text"
                         value={tweakText}
                         onChange={(e) => setTweakText(e.target.value)}
-                        placeholder='Refine this space: "Add brass lamps" or "Make it more kid-friendly"'
+                        placeholder='Tweak this room: "Add brass lamps" or "Make it more kid-friendly"'
                         className="w-full bg-transparent text-sm text-[#2E2925] placeholder:text-[#9C9288] focus:outline-none"
                       />
                     </div>
                     <button
                       type="submit"
-                      className="shrink-0 border border-[#3E4642] px-5 py-2 text-[10px] font-medium tracking-[0.2em] text-[#3E4642] uppercase hover:bg-[#3E4642] hover:text-[#F5F0EA] transition-colors"
+                      disabled={isRenderingImage}
+                      className="shrink-0 border border-[#3E4642] px-5 py-2 text-[10px] font-medium tracking-[0.2em] text-[#3E4642] uppercase hover:bg-[#3E4642] hover:text-[#F5F0EA] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Refine Space
+                      {isRenderingImage ? "Rendering..." : "Tweak This"}
                     </button>
                   </form>
                 </div>

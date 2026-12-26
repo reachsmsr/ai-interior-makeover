@@ -8,6 +8,7 @@ interface BeforeAfterSliderProps {
   afterImage: string;
   styleLabel: string;
   renterMode: boolean;
+  isRendering?: boolean;
 }
 
 export function BeforeAfterSlider({
@@ -15,6 +16,7 @@ export function BeforeAfterSlider({
   afterImage,
   styleLabel,
   renterMode,
+  isRendering = false,
 }: BeforeAfterSliderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(50);
@@ -93,10 +95,25 @@ export function BeforeAfterSlider({
           </span>
         </div>
 
+        {/* Rendering veil while the AI paints the After image */}
+        {isRendering && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#F4EFEA]/85 backdrop-blur-sm">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#593C2C] border-t-transparent" />
+            <p className="font-editorial text-xl italic text-[#2E2925]">
+              Painting your After image...
+            </p>
+            <p className="text-[10px] tracking-[0.16em] text-[#6C635A] uppercase">
+              Gemini is restyling your exact room
+            </p>
+          </div>
+        )}
+
         {/* Bottom Caption */}
-        <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 border border-[#F5F0EA]/30 bg-[#2E2925]/65 px-3.5 py-1 text-[10px] tracking-[0.16em] text-[#F5F0EA] uppercase backdrop-blur-sm">
-          Drag to Compare · {position}%
-        </div>
+        {!isRendering && (
+          <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 border border-[#F5F0EA]/30 bg-[#2E2925]/65 px-3.5 py-1 text-[10px] tracking-[0.16em] text-[#F5F0EA] uppercase backdrop-blur-sm">
+            Drag to Compare · {position}%
+          </div>
+        )}
       </div>
     </div>
   );
