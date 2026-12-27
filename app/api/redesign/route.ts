@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     "Edit the first image into a photorealistic interior design photograph of the same room.",
     "Preserve the original camera angle, framing, window positions, doorways, and architectural layout.",
     moodboard ? "Use the second image only as a reference for mood, texture, and palette." : "",
+    `Room: ${textInput(body.roomName, 120) || "Interior room"}.`,
     `Aesthetic: ${textInput(body.styleLabel, 100)}. Budget: ${budget.label} (${budget.range}).`,
     `Design direction: ${textInput(body.imageGenerationPrompt, 2200)}`,
     `Design brief: ${textInput(body.voicePrompt, VOICE_TEXT_LIMIT)}`,

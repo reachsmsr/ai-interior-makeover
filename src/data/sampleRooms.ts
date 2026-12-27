@@ -64,7 +64,7 @@ export const BUDGET_OPTIONS: {
   },
 ];
 
-export const SAMPLE_ROOMS: SampleRoom[] = [
+export const PREBUILT_ROOMS: SampleRoom[] = [
   {
     id: "living",
     name: "Family Living Room",
@@ -313,5 +313,36 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
         },
       ],
     },
+  },
+];
+
+// Bundled, unfurnished room photos for live customization.
+export const SAMPLE_ROOMS: SampleRoom[] = [
+  {
+    id: "photo-living",
+    name: "Living Room",
+    tag: "Empty · Wood floor",
+    beforeImage: "/samples/rooms/living.jpg",
+    afterImage: "",
+    defaultStyle: "warm-minimal",
+    defaultBudget: "mid",
+  },
+  {
+    id: "photo-kitchen",
+    name: "Kitchen",
+    tag: "Empty · Plumbing points",
+    beforeImage: "/samples/rooms/kitchen.jpg",
+    afterImage: "",
+    defaultStyle: "japandi",
+    defaultBudget: "mid",
+  },
+  {
+    id: "photo-bedroom",
+    name: "Bedroom",
+    tag: "Empty · Wood floor",
+    beforeImage: "/samples/rooms/bedroom.jpg",
+    afterImage: "",
+    defaultStyle: "boho-cozy",
+    defaultBudget: "student",
   },
 ];

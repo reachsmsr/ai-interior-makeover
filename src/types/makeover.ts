@@ -51,5 +51,5 @@ export interface SampleRoom {
   afterImage: string;
   defaultStyle: RoomStyleId;
   defaultBudget: BudgetTier;
-  result: Omit<MakeoverResult, "id" | "createdAt">;
+  result?: Omit<MakeoverResult, "id" | "createdAt">;
 }

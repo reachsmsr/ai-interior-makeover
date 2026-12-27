@@ -10,7 +10,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-If you already have an `.env.local`, edit it instead of copying over it. Open [localhost:3000/#studio](http://localhost:3000/#studio). Choose a room and click **Preview Sample** for a bundled walkthrough without API credentials.
+If you already have an `.env.local`, edit it instead of copying over it. Open [localhost:3000/#studio](http://localhost:3000/#studio). Choose a bundled living room, kitchen or bedroom photo and continue to style it. These unfurnished images are stored in `public/samples/rooms`. Select **View Finished Example** for a prebuilt walkthrough without API credentials. Live customization requires the configured AI provider.
 
 ## Choose an AI provider
 

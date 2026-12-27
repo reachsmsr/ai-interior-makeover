@@ -18,6 +18,7 @@ import {
 import {
   BUDGET_OPTIONS,
   SAMPLE_ROOMS,
+  PREBUILT_ROOMS,
   STYLE_PRESETS,
 } from "@/data/sampleRooms";
 import { BudgetTier, MakeoverResult, RoomStyleId } from "@/types/makeover";
@@ -87,7 +88,14 @@ type ResultSource = "openai" | "gemini" | "openrouter" | "sample" | "no_key" | "
 type ResultMeta = { source: ResultSource; model?: string; warning?: string; usedMoodboard?: boolean };
 
 function sampleResult(sample = SAMPLE_ROOMS[0]): MakeoverResult {
-  return { ...sample.result, id: sample.id, createdAt: "2026-12-26T00:00:00.000Z" };
+  const empty = {
+    roomName: sample.name, beforeImage: sample.beforeImage, afterImage: sample.afterImage,
+    styleLabel: STYLE_PRESETS.find(style => style.id === sample.defaultStyle)?.label ?? "Modern Tradition",
+    renterMode: true, budgetTier: sample.defaultBudget, summary: "",
+    overallScoreBefore: 0, overallScoreAfter: 0, auditScores: [], diagnosis: [],
+    currentPalette: [], recommendedPalette: [], actionPlan: [],
+  };
+  return { ...(sample.result ?? empty), id: sample.id, createdAt: "2026-12-26T00:00:00.000Z" };
 }
 
 export function StudioWorkspace() {
@@ -95,6 +103,7 @@ export function StudioWorkspace() {
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [savedMakeover, setSavedMakeover] = useState<{ result: MakeoverResult; id: string } | null>(null);
   const [studioStep, setStudioStep] = useState<StudioStep>(1);
+  const [hasReveal, setHasReveal] = useState(false);
   const [revealTab, setRevealTab] = useState<RevealTab>("compare");
 
   const [selectedSampleId, setSelectedSampleId] = useState<string>(
@@ -144,7 +153,7 @@ export function StudioWorkspace() {
     try {
       const compressed = await compressImageFile(file);
       if (id !== uploadId.current) return;
-      if (target === "room") { setUploadedRoomImage(compressed); setCustomRoomName(""); }
+      if (target === "room") { setUploadedRoomImage(compressed); setCustomRoomName(""); setHasReveal(false); }
       else setPinterestVibeImage(compressed);
     } catch {
       if (id === uploadId.current) setUploadError("Choose a readable JPG, PNG, or WebP image.");
@@ -153,9 +162,9 @@ export function StudioWorkspace() {
     }
   };
 
-  const showSamplePreview = (sample = currentSample, warning?: string) => {
-    const preview = sampleResult(sample);
-    setActiveResult({ ...preview, roomName: customRoomName.trim() || preview.roomName });
+  const showSamplePreview = (sample = PREBUILT_ROOMS[0], warning?: string) => {
+    setHasReveal(true);
+    setActiveResult(sampleResult(sample));
     setActiveRoomImage("");
     setActiveMoodboard(null);
     setActiveBrief("");
@@ -173,10 +182,12 @@ export function StudioWorkspace() {
     setPendingUpload(false);
     setUploadError("");
     setSelectedSampleId(sampleId);
+    setHasReveal(false);
     setUploadedRoomImage(null);
     setCustomRoomName("");
     setStyleId(sample.defaultStyle);
     setBudgetTier(sample.defaultBudget);
+    setRenterMode(sample.id !== "photo-kitchen");
   };
 
   const renderAfterImage = async (
@@ -192,7 +203,7 @@ export function StudioWorkspace() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roomImage, pinterestVibeImage, voicePrompt, tweak,
+          roomImage, pinterestVibeImage, voicePrompt, tweak, roomName: result.roomName,
           imageGenerationPrompt: result.imageGenerationPrompt,
           styleLabel: result.styleLabel,
           budgetTier: result.budgetTier,
@@ -219,6 +230,7 @@ export function StudioWorkspace() {
 
   const runMakeover = async () => {
     if (busy) return;
+    setHasReveal(true);
     setStudioStep(3);
     setRevealTab("compare");
     setIsGenerating(true);
@@ -248,7 +260,7 @@ export function StudioWorkspace() {
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomImage, pinterestVibeImage, styleLabel, budgetTier, renterMode, voicePrompt }),
+        body: JSON.stringify({ roomImage, pinterestVibeImage, roomName, styleLabel, budgetTier, renterMode, voicePrompt }),
       });
 
       const data = await res.json();
@@ -268,12 +280,8 @@ export function StudioWorkspace() {
     }
 
     if (meta.source === "no_key") {
-      if (!uploadedRoomImage) {
-        showSamplePreview(currentSample, "Live AI is disabled. This sample uses a prebuilt brief and result.");
-      } else {
-        setAnalysisMeta(meta);
-        setImageMeta({ source: "no_key" });
-      }
+      setAnalysisMeta(meta);
+      setImageMeta({ source: "no_key" });
       return;
     }
 
@@ -559,11 +567,8 @@ export function StudioWorkspace() {
                   <div key={step} className="flex items-center gap-3">
                     <button
                       type="button"
-                      disabled={busy || (step === 3 && Boolean(uploadedRoomImage) && activeResult.beforeImage !== uploadedRoomImage)}
-                      onClick={() => {
-                        if (step === 3 && !uploadedRoomImage && activeResult.beforeImage !== currentSample.beforeImage) showSamplePreview();
-                        else setStudioStep(step);
-                      }}
+                      disabled={busy || (step === 3 && (!hasReveal || (studioStep !== 3 && activeResult.beforeImage !== (uploadedRoomImage ?? currentSample.beforeImage))))}
+                      onClick={() => setStudioStep(step)}
                       className={`text-[11px] font-medium tracking-[0.16em] uppercase transition-colors ${
                         isActive
                           ? "text-[#593C2C] underline underline-offset-8 decoration-[#593C2C]"
@@ -593,10 +598,60 @@ export function StudioWorkspace() {
                   <span className="italic">room</span>
                 </h3>
                 <p className="text-xs text-[#6C635A]">
-                  Upload any room photo, or choose a sample space below to
-                  preview immediately.
+                  Choose an empty room photo to customize, or upload your own.
                 </p>
               </div>
+
+              {/* Visual Sample Cards */}
+              <div className="space-y-3">
+                <p className="text-center text-[10px] font-medium tracking-[0.22em] text-[#6C635A] uppercase">
+                  Choose an Unfurnished Room Photo
+                </p>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {SAMPLE_ROOMS.map((sample) => {
+                    const active =
+                      !uploadedRoomImage && selectedSampleId === sample.id;
+                    return (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        onClick={() => selectSampleRoom(sample.id)}
+                        aria-pressed={active}
+                        className={`group overflow-hidden border text-left transition-all ${
+                          active
+                            ? "border-[#593C2C] ring-1 ring-[#593C2C]"
+                            : "border-[#2E2925]/12 hover:border-[#3E4642]"
+                        }`}
+                      >
+                        <div className="aspect-[16/10] overflow-hidden bg-[#EAE2D9]">
+                          <img
+                            src={sample.beforeImage}
+                            alt={sample.name}
+                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between bg-[#FCF9F6] px-3.5 py-2.5">
+                          <div>
+                            <p className="font-editorial text-base text-[#2E2925]">
+                              {sample.name}
+                            </p>
+                            <p className="text-[10px] tracking-[0.12em] text-[#6C635A] uppercase">
+                              {sample.tag}
+                            </p>
+                          </div>
+                          {active && (
+                            <Check className="h-4 w-4 shrink-0 text-[#593C2C]" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <p className="text-center text-[10px] font-medium tracking-[0.22em] text-[#6C635A] uppercase">
+                Or upload your own photo
+              </p>
 
               <label
                 onDragOver={(event) => event.preventDefault()}
@@ -651,52 +706,6 @@ export function StudioWorkspace() {
                 <span className="block text-xs text-[#6C635A]">Used in your saved makeover and email.</span>
               </label>
 
-              {/* Visual Sample Cards */}
-              <div className="space-y-3">
-                <p className="text-center text-[10px] font-medium tracking-[0.22em] text-[#6C635A] uppercase">
-                  Or Try a Sample Space
-                </p>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  {SAMPLE_ROOMS.map((sample) => {
-                    const active =
-                      !uploadedRoomImage && selectedSampleId === sample.id;
-                    return (
-                      <button
-                        key={sample.id}
-                        type="button"
-                        onClick={() => selectSampleRoom(sample.id)}
-                        className={`group overflow-hidden border text-left transition-all ${
-                          active
-                            ? "border-[#593C2C] ring-1 ring-[#593C2C]"
-                            : "border-[#2E2925]/12 hover:border-[#3E4642]"
-                        }`}
-                      >
-                        <div className="aspect-[16/10] overflow-hidden bg-[#EAE2D9]">
-                          <img
-                            src={sample.beforeImage}
-                            alt={sample.name}
-                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                          />
-                        </div>
-                        <div className="flex items-center justify-between bg-[#FCF9F6] px-3.5 py-2.5">
-                          <div>
-                            <p className="font-editorial text-base text-[#2E2925]">
-                              {sample.name}
-                            </p>
-                            <p className="text-[10px] tracking-[0.12em] text-[#6C635A] uppercase">
-                              {sample.tag}
-                            </p>
-                          </div>
-                          {active && (
-                            <Check className="h-4 w-4 shrink-0 text-[#593C2C]" />
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               <div className="flex flex-wrap justify-center gap-3 pt-2">
                 {!uploadedRoomImage && (
                   <button
@@ -705,7 +714,7 @@ export function StudioWorkspace() {
                     onClick={() => showSamplePreview()}
                     className="border border-[#3E4642]/30 px-5 py-3.5 text-[11px] font-medium uppercase tracking-[0.18em] text-[#3E4642] hover:border-[#3E4642]"
                   >
-                    Preview Sample
+                    View Finished Example
                   </button>
                 )}
                 <button
@@ -1026,7 +1035,6 @@ export function StudioWorkspace() {
                           type="button"
                           disabled={busy}
                           onClick={() => {
-                            selectSampleRoom(currentSample.id);
                             showSamplePreview();
                           }}
                           className="border border-[#3E4642] px-5 py-2 text-xs text-[#3E4642]"
