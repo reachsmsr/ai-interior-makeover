@@ -1,3 +1,4 @@
+import { VOICE_TEXT_LIMIT } from "@/lib/voice-limits";
 import { BUDGET_OPTIONS } from "@/data/sampleRooms";
 import { rasterImage, readRequest, RENTER_CONSTRAINT, textInput } from "@/lib/openai";
 import { editRoom, getProvider } from "@/lib/ai-providers";
@@ -18,14 +19,14 @@ export async function POST(request: Request) {
   }
 
   const budget = BUDGET_OPTIONS.find((option) => option.id === body.budgetTier) ?? BUDGET_OPTIONS[1];
-  const tweak = textInput(body.tweak, 1000);
+  const tweak = textInput(body.tweak, VOICE_TEXT_LIMIT);
   const prompt = [
     "Edit the first image into a photorealistic interior design photograph of the same room.",
     "Preserve the original camera angle, framing, window positions, doorways, and architectural layout.",
     moodboard ? "Use the second image only as a reference for mood, texture, and palette." : "",
     `Aesthetic: ${textInput(body.styleLabel, 100)}. Budget: ${budget.label} (${budget.range}).`,
     `Design direction: ${textInput(body.imageGenerationPrompt, 2200)}`,
-    `Design brief: ${textInput(body.voicePrompt, 1000)}`,
+    `Design brief: ${textInput(body.voicePrompt, VOICE_TEXT_LIMIT)}`,
     tweak ? `Apply this refinement and preserve the rest of the current design wherever possible: ${tweak}` : "",
     body.renterMode !== false ? RENTER_CONSTRAINT : "",
   ].join("\n");

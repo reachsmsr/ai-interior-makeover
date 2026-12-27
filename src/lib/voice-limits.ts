@@ -1,0 +1,2 @@
+export const VOICE_TEXT_LIMIT = 4000;
+export const VOICE_RECORDING_SECONDS = 120;

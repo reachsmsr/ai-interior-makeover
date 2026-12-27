@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Mic, MicOff } from "lucide-react";
 import { recordingToSamples, transcribeLocally } from "@/lib/recordedAudio";
+import { VOICE_TEXT_LIMIT, VOICE_RECORDING_SECONDS } from "@/lib/voice-limits";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -22,7 +23,7 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   lang: string;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
@@ -51,6 +52,10 @@ function speechRecognition() {
   return win.SpeechRecognition || win.webkitSpeechRecognition;
 }
 
+function stopRecognition(recognition: SpeechRecognitionLike | null) {
+  try { recognition?.stop(); } catch { /* The browser may already have ended the session. */ }
+}
+
 const subscribe = () => () => {};
 
 export function VoicePromptInput({
@@ -74,12 +79,22 @@ export function VoicePromptInput({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mounted = useRef(false);
+  const speechActive = useRef(false);
+  const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      recognitionRef.current?.stop();
+      speechActive.current = false;
+      if (restartTimer.current) clearTimeout(restartTimer.current);
+      if (speechTimer.current) clearTimeout(speechTimer.current);
+      if (recognitionRef.current) {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        stopRecognition(recognitionRef.current);
+      }
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       streamRef.current?.getTracks().forEach((track) => track.stop());
     };
@@ -102,7 +117,7 @@ export function VoicePromptInput({
       const chunks: Blob[] = [];
       const timer = setTimeout(() => {
         if (recorder.state === "recording") recorder.stop();
-      }, 30000);
+      }, VOICE_RECORDING_SECONDS * 1000);
       recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
       recorder.onstop = async () => {
         clearTimeout(timer);
@@ -117,7 +132,7 @@ export function VoicePromptInput({
             if (mounted.current) setVoiceMessage(message);
           });
           if (mounted.current) {
-            onChange([value.trim(), transcript].filter(Boolean).join(" ").slice(0, 1000));
+            onChange([value.trim(), transcript].filter(Boolean).join(" ").slice(0, VOICE_TEXT_LIMIT));
             setVoiceMessage("");
           }
         } catch (error) {
@@ -140,8 +155,12 @@ export function VoicePromptInput({
       void recordVoice();
       return;
     }
-    if (isListening) {
-      recognitionRef.current?.stop();
+    if (speechActive.current) {
+      speechActive.current = false;
+      if (restartTimer.current) clearTimeout(restartTimer.current);
+      if (speechTimer.current) clearTimeout(speechTimer.current);
+      stopRecognition(recognitionRef.current);
+      setIsListening(false);
       return;
     }
 
@@ -149,29 +168,72 @@ export function VoicePromptInput({
     if (!SpeechRec) return;
     setVoiceMessage("");
     const recognition = new SpeechRec();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = "en-US";
-    recognition.onresult = (event) => {
-      let transcript = "";
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      onChange(transcript.trim().slice(0, 1000));
-    };
-    recognition.onerror = () => {
+    let committed = value.trim();
+    let sessionText = "";
+    let emptyEnds = 0;
+    const combined = () => [committed, sessionText.trim()].filter(Boolean).join(" ").slice(0, VOICE_TEXT_LIMIT);
+    const stopSpeech = () => {
+      speechActive.current = false;
+      if (restartTimer.current) clearTimeout(restartTimer.current);
+      if (speechTimer.current) clearTimeout(speechTimer.current);
       setIsListening(false);
+    };
+    recognition.onresult = (event) => {
+      sessionText = Array.from({ length: event.results.length }, (_, i) => event.results[i][0].transcript.trim())
+        .filter(Boolean).join(" ");
+      if (sessionText) emptyEnds = 0;
+      const next = combined();
+      onChange(next);
+      if (next.length >= VOICE_TEXT_LIMIT) {
+        stopSpeech();
+        stopRecognition(recognition);
+        setVoiceMessage("The brief reached its text limit.");
+      }
+    };
+    recognition.onerror = (event) => {
+      if (!speechActive.current || event.error === "no-speech") return;
+      stopSpeech();
       setUseRecording(true);
       setVoiceMessage(recordingSupported
-        ? "Speech recognition failed. Tap the mic to record instead."
+        ? "Speech recognition stopped. Tap the mic to record and transcribe locally."
         : "Speech recognition failed. Check microphone permissions.");
     };
-    recognition.onend = () => setIsListening(false);
+    recognition.onend = () => {
+      if (!mounted.current) return;
+      if (!speechActive.current) { setIsListening(false); return; }
+      if (!sessionText.trim()) emptyEnds++;
+      committed = combined();
+      sessionText = "";
+      if (emptyEnds >= 3 || committed.length >= VOICE_TEXT_LIMIT) {
+        stopSpeech();
+        setVoiceMessage("Listening paused. Tap the mic to continue.");
+        return;
+      }
+      // Some browsers end a session during a pause even in continuous mode.
+      restartTimer.current = setTimeout(() => {
+        if (!speechActive.current || !mounted.current) return;
+        try { recognition.start(); }
+        catch {
+          stopSpeech();
+          setVoiceMessage("Listening paused. Tap the mic to continue.");
+        }
+      }, 250);
+    };
     recognitionRef.current = recognition;
     try {
+      speechActive.current = true;
       recognition.start();
       setIsListening(true);
+      speechTimer.current = setTimeout(() => {
+        stopSpeech();
+        stopRecognition(recognition);
+        setVoiceMessage("Listening stopped after two minutes. Tap the mic to continue.");
+      }, VOICE_RECORDING_SECONDS * 1000);
     } catch {
+      stopSpeech();
       setUseRecording(true);
       setVoiceMessage("Speech recognition could not start. Check microphone permissions.");
     }
@@ -198,9 +260,9 @@ export function VoicePromptInput({
       <div className="relative flex items-start gap-2 border border-[#2E2925]/20 bg-[#FCF9F6] p-3 focus-within:border-[#3E4642] transition-colors">
         <textarea
           id={inputId}
-          rows={2}
-          maxLength={1000}
-          disabled={disabled}
+          rows={3}
+          maxLength={VOICE_TEXT_LIMIT}
+          disabled={disabled || isListening || transcribing}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
@@ -222,7 +284,7 @@ export function VoicePromptInput({
       </div>
 
       {(useRecording || !nativeSupported) && recordingSupported && (
-        <p className="text-xs text-[#6C635A]">Tap to record, then tap again to transcribe on this device. The speech model downloads on first use.</p>
+        <p className="text-xs text-[#6C635A]">Tap to record up to two minutes, then tap again to transcribe on this device. The speech model downloads on first use.</p>
       )}
       {voiceMessage && <p role="status" className="text-xs text-[#8B3A2B]">{voiceMessage}</p>}
       {showSuggestions && <div className="flex flex-wrap gap-1.5">
@@ -230,6 +292,7 @@ export function VoicePromptInput({
           <button
             key={chip}
             type="button"
+            disabled={disabled || isListening || transcribing}
             onClick={() => onChange(chip)}
             className="border border-[#2E2925]/15 bg-transparent px-2.5 py-1 text-[10px] tracking-[0.04em] text-[#5C534A] hover:border-[#593C2C] hover:text-[#593C2C] transition-colors"
           >

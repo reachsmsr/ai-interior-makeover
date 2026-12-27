@@ -30,7 +30,7 @@ Each provider has separate vision and image model settings in `.env.example`. Co
 - [OpenAI image edits](https://developers.openai.com/api/reference/resources/images/methods/edit)
 - [OpenRouter image generation](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
 
-Choose a sample or upload a JPG, PNG or WebP, then select **Continue to Style → Generate Makeover**. **Tweak This** edits the latest render. Browser speech recognition depends on browser support and microphone permission. When unavailable, the mic records up to 30 seconds and transcribes English locally with Whisper Tiny. The model downloads on first use from Hugging Face and is cached by the browser. Local transcription requires no API key or credits. Microphone capture requires HTTPS or localhost. Typed briefs remain available.
+Choose a sample or upload a JPG, PNG or WebP, then select **Continue to Style → Generate Makeover**. **Tweak This** edits the latest render. Browser speech recognition depends on browser support and microphone permission. When unavailable, the mic records up to two minutes and transcribes English locally in overlapping chunks with Whisper Tiny. The model downloads on first use from Hugging Face and is cached by the browser. Local transcription requires no API key or credits. Microphone capture requires HTTPS or localhost. Typed briefs remain available.
 
 The example OpenRouter image model is Google Gemini 3.1 Flash Image. Set `OPENROUTER_IMAGE_MODEL` to another editing model if needed. `OPENROUTER_IMAGE_QUALITY` applies to GPT Image 2 models. [OpenRouter cost comparison](https://openrouter.ai/blog/insights/image-generation-models-compared/)
 

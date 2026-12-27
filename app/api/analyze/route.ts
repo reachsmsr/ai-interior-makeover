@@ -1,3 +1,4 @@
+import { VOICE_TEXT_LIMIT } from "@/lib/voice-limits";
 import { BUDGET_OPTIONS } from "@/data/sampleRooms";
 import { rasterImage, readRequest, RENTER_CONSTRAINT, textInput } from "@/lib/openai";
 import { analyzeRoom, getProvider } from "@/lib/ai-providers";
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
     "Audit the first image as an interior designer. Ground observations in visible room details.",
     moodboard ? "The second image is a moodboard. Borrow its colors, textures, and lighting while preserving the first image's room." : "",
     `Style: ${textInput(body.styleLabel, 100)}. Budget: ${budget.label} (${budget.range}).`,
-    `Design brief: ${textInput(body.voicePrompt, 1000) || "Improve comfort, flow, and warmth."}`,
+    `Design brief: ${textInput(body.voicePrompt, VOICE_TEXT_LIMIT) || "Improve comfort, flow, and warmth."}`,
     renterMode ? RENTER_CONSTRAINT : "Painting and fixture updates are allowed when appropriate to the budget.",
     "Score lighting, flow and clutter, and ergonomics. The after score is a projection.",
     "Include keep, move, and buy actions. Keep the total of all purchases within the budget, with indicative INR and USD costs. Use short product search terms, no URLs.",

@@ -1,10 +1,12 @@
+import { VOICE_RECORDING_SECONDS } from "./voice-limits";
+
 // Decode the browser's recording and resample it for local Whisper inference.
 export async function recordingToSamples(blob: Blob) {
   const context = new AudioContext();
   try {
     const decoded = await context.decodeAudioData(await blob.arrayBuffer());
     const rate = 16000;
-    const length = Math.max(1, Math.min(rate * 30, Math.floor(decoded.duration * rate)));
+    const length = Math.max(1, Math.min(rate * VOICE_RECORDING_SECONDS, Math.floor(decoded.duration * rate)));
     const offline = new OfflineAudioContext(1, length, rate);
     const source = offline.createBufferSource();
     source.buffer = decoded;
@@ -27,7 +29,7 @@ export async function transcribeLocally(samples: Float32Array, onProgress: (mess
     });
     try {
       onProgress("Transcribing locally…");
-      const result = await transcriber(samples);
+      const result = await transcriber(samples, { chunk_length_s: 30, stride_length_s: 5 });
       const text = Array.isArray(result) ? result.map((part) => part.text).join(" ") : result.text;
       if (!text.trim()) throw new Error("No speech detected.");
       return text.trim();
