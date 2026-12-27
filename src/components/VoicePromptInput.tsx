@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Mic, MicOff } from "lucide-react";
+import { recordingToSamples, transcribeLocally } from "@/lib/recordedAudio";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -30,6 +31,10 @@ interface SpeechRecognitionLike {
 interface VoicePromptInputProps {
   value: string;
   onChange: (next: string) => void;
+  label?: string;
+  placeholder?: string;
+  showSuggestions?: boolean;
+  disabled?: boolean;
 }
 
 const QUICK_CHIPS = [
@@ -38,64 +43,145 @@ const QUICK_CHIPS = [
   "Joyful kid-friendly living room",
 ];
 
-export function VoicePromptInput({ value, onChange }: VoicePromptInputProps) {
+function speechRecognition() {
+  const win = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  };
+  return win.SpeechRecognition || win.webkitSpeechRecognition;
+}
+
+const subscribe = () => () => {};
+
+export function VoicePromptInput({
+  value,
+  onChange,
+  label = "Voice or Written Brief",
+  placeholder = 'Describe your dream room: "Warm oak accents, cozy lamps, kid-safe rug..."',
+  showSuggestions = true,
+  disabled = false,
+}: VoicePromptInputProps) {
+  const inputId = useId();
   const [isListening, setIsListening] = useState(false);
-  const [supported, setSupported] = useState(true);
+  const [voiceMessage, setVoiceMessage] = useState("");
+  const [useRecording, setUseRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const nativeSupported = useSyncExternalStore(subscribe, () => window.isSecureContext && Boolean(speechRecognition()), () => false);
+  const recordingSupported = useSyncExternalStore(subscribe,
+    () => window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia) && typeof window.MediaRecorder === "function",
+    () => false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const mounted = useRef(false);
 
   useEffect(() => {
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    if (!win.SpeechRecognition && !win.webkitSpeechRecognition) {
-      setSupported(false);
-    }
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       recognitionRef.current?.stop();
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
 
+  const recordVoice = async () => {
+    if (recorderRef.current?.state === "recording") {
+      recorderRef.current.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      const timer = setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, 30000);
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = async () => {
+        clearTimeout(timer);
+        stream.getTracks().forEach((track) => track.stop());
+        if (!mounted.current) return;
+        setIsListening(false);
+        setTranscribing(true);
+        setVoiceMessage("");
+        try {
+          const samples = await recordingToSamples(new Blob(chunks, { type: recorder.mimeType }));
+          const transcript = await transcribeLocally(samples, (message) => {
+            if (mounted.current) setVoiceMessage(message);
+          });
+          if (mounted.current) {
+            onChange([value.trim(), transcript].filter(Boolean).join(" ").slice(0, 1000));
+            setVoiceMessage("");
+          }
+        } catch (error) {
+          if (mounted.current) setVoiceMessage(error instanceof Error ? error.message : "Could not transcribe the recording.");
+        } finally {
+          if (mounted.current) setTranscribing(false);
+        }
+      };
+      recorder.start();
+      setIsListening(true);
+      setVoiceMessage("");
+    } catch {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      setVoiceMessage("Microphone access was denied or unavailable. Check browser permissions.");
+    }
+  };
+
   const toggleVoice = () => {
-    if (!supported) return;
+    if (useRecording || !nativeSupported) {
+      void recordVoice();
+      return;
+    }
     if (isListening) {
       recognitionRef.current?.stop();
-      setIsListening(false);
       return;
     }
 
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    const SpeechRec = speechRecognition();
     if (!SpeechRec) return;
-
+    setVoiceMessage("");
     const recognition = new SpeechRec();
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.lang = "en-US";
-
     recognition.onresult = (event) => {
       let transcript = "";
       for (let i = 0; i < event.results.length; i++) {
         transcript += event.results[i][0].transcript;
       }
-      onChange(transcript.trim());
+      onChange(transcript.trim().slice(0, 1000));
     };
-    recognition.onerror = () => setIsListening(false);
+    recognition.onerror = () => {
+      setIsListening(false);
+      setUseRecording(true);
+      setVoiceMessage(recordingSupported
+        ? "Speech recognition failed. Tap the mic to record instead."
+        : "Speech recognition failed. Check microphone permissions.");
+    };
     recognition.onend = () => setIsListening(false);
-
     recognitionRef.current = recognition;
-    recognition.start();
-    setIsListening(true);
+    try {
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      setUseRecording(true);
+      setVoiceMessage("Speech recognition could not start. Check microphone permissions.");
+    }
   };
 
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
-        <label className="text-[10px] font-medium tracking-[0.2em] text-[#6C635A] uppercase">
-          Voice or Written Brief
+        <label htmlFor={inputId} className="text-[10px] font-medium tracking-[0.2em] text-[#6C635A] uppercase">
+          {label}
         </label>
         {isListening ? (
           <span className="flex items-center gap-1.5 text-[10px] font-medium tracking-[0.14em] text-[#8B3A2B] uppercase">
@@ -104,24 +190,27 @@ export function VoicePromptInput({ value, onChange }: VoicePromptInputProps) {
           </span>
         ) : (
           <span className="text-[10px] tracking-[0.08em] text-[#6C635A]">
-            {supported ? "Tap mic to speak" : "Mic unavailable"}
+            {transcribing ? "Transcribing…" : nativeSupported && !useRecording ? "Tap mic to speak" : recordingSupported ? "Tap mic to record" : "Microphone unavailable"}
           </span>
         )}
       </div>
 
       <div className="relative flex items-start gap-2 border border-[#2E2925]/20 bg-[#FCF9F6] p-3 focus-within:border-[#3E4642] transition-colors">
         <textarea
+          id={inputId}
           rows={2}
+          maxLength={1000}
+          disabled={disabled}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder='Describe your dream room: "Warm oak accents, cozy lamps, kid-safe rug..."'
+          placeholder={placeholder}
           className="w-full resize-none bg-transparent text-sm text-[#2E2925] placeholder:text-[#9C9288] focus:outline-none"
         />
         <button
           type="button"
           onClick={toggleVoice}
-          disabled={!supported}
-          title={isListening ? "Stop listening" : "Speak your makeover goal"}
+          disabled={disabled || transcribing || ((useRecording || !nativeSupported) && !recordingSupported)}
+          aria-label={isListening ? "Stop listening" : "Speak your makeover goal"}
           className={`flex h-9 w-9 shrink-0 items-center justify-center border transition-all ${
             isListening
               ? "border-[#8B3A2B] bg-[#8B3A2B] text-[#F5F0EA]"
@@ -132,7 +221,11 @@ export function VoicePromptInput({ value, onChange }: VoicePromptInputProps) {
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
+      {(useRecording || !nativeSupported) && recordingSupported && (
+        <p className="text-xs text-[#6C635A]">Tap to record, then tap again to transcribe on this device. The speech model downloads on first use.</p>
+      )}
+      {voiceMessage && <p role="status" className="text-xs text-[#8B3A2B]">{voiceMessage}</p>}
+      {showSuggestions && <div className="flex flex-wrap gap-1.5">
         {QUICK_CHIPS.map((chip) => (
           <button
             key={chip}
@@ -143,7 +236,7 @@ export function VoicePromptInput({ value, onChange }: VoicePromptInputProps) {
             {chip}
           </button>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

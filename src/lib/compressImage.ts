@@ -1,38 +1,34 @@
-/**
- * Resizes and compresses a user-selected image file to a lightweight JPEG data URL
- * so mobile camera photos never exceed API body limits or slow down Gemini Vision.
- */
-export function compressImageFile(file: File, maxDimension = 1280, quality = 0.82): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Could not read image file."));
-    reader.onload = () => {
-      const src = reader.result;
-      if (typeof src !== "string") {
-        reject(new Error("Invalid image data."));
-        return;
-      }
+// Keep two data URLs and their brief comfortably within the deployment body limit.
+const MAX_DATA_URL_LENGTH = 1_950_000;
 
-      const img = new Image();
-      img.onerror = () => resolve(src); // Fallback to original data URL
-      img.onload = () => {
-        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
+export async function compressImageFile(image: Blob): Promise<string> {
+  const url = URL.createObjectURL(image);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Image conversion is unavailable");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    if (dataUrl.length > MAX_DATA_URL_LENGTH || !dataUrl.startsWith("data:image/jpeg;")) {
+      throw new Error("Could not prepare image");
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(src);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL("image/jpeg", quality));
-      };
-      img.src = src;
-    };
-    reader.readAsDataURL(file);
-  });
+export async function prepareRoomImage(source: string) {
+  if (source.startsWith("data:image/jpeg;") && source.length <= MAX_DATA_URL_LENGTH) return source;
+  const response = await fetch(source);
+  if (!response.ok) throw new Error("Could not load room image");
+  return compressImageFile(await response.blob());
 }

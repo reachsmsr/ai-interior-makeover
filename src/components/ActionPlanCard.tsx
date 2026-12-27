@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, ExternalLink, ShieldCheck, ShoppingBag } from "lucide-react";
 import { ActionItem } from "@/types/makeover";
 
@@ -17,28 +17,23 @@ const CATEGORY_META = {
 
 export function ActionPlanCard({ items, roomKey }: ActionPlanCardProps) {
   const [filter, setFilter] = useState<"all" | "keep" | "move" | "buy">("all");
-  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
+  const storageKey = `artisloft-checklist-${roomKey}`;
+  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>(() => {
     try {
-      const saved = localStorage.getItem(`atelier-checklist-${roomKey}`);
-      if (saved) setCheckedIds(JSON.parse(saved));
-      else setCheckedIds({});
+      return JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {};
     } catch {
-      setCheckedIds({});
+      return {};
     }
-  }, [roomKey]);
+  });
 
   const toggleItem = (id: string) => {
-    setCheckedIds((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
-      try {
-        localStorage.setItem(`atelier-checklist-${roomKey}`, JSON.stringify(next));
-      } catch {
-        // ignore storage quota
-      }
-      return next;
-    });
+    const next = { ...checkedIds, [id]: !checkedIds[id] };
+    setCheckedIds(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // The current checklist still works when browser storage is unavailable.
+    }
   };
 
   const visibleItems =

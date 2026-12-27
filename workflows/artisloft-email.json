@@ -1,0 +1,57 @@
+{
+  "name": "Artisloft - Email makeover summary",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "artisloft-makeover-email",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Receive makeover kit",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "artisloft-makeover-email"
+    },
+    {
+      "parameters": {
+        "fromEmail": "artisloft@example.com",
+        "toEmail": "={{ $json.body.recipient }}",
+        "subject": "={{ 'Artisloft makeover: ' + $json.body.roomName }}",
+        "emailFormat": "html",
+        "options": {},
+        "html": "={{ $json.body.emailHtml }}"
+      },
+      "id": "email",
+      "name": "Email makeover summary",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        500,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Receive makeover kit": {
+      "main": [
+        [
+          {
+            "node": "Email makeover summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

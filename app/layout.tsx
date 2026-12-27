@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AtelierAI — Warm Editorial Interior Makeover Studio",
+  title: "Artisloft — Warm Editorial Interior Makeover Studio",
   description:
     "A modern design house powered by AI. Reimagine lived-in family rooms with instant room audits, voice-guided styling, Pinterest moodboards, and renter-safe action plans.",
 };

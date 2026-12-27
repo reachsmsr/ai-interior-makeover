@@ -26,7 +26,7 @@ export function BeforeAfterSlider({
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const raw = ((clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.max(4, Math.min(96, raw));
+    const clamped = Math.max(0, Math.min(100, raw));
     setPosition(Math.round(clamped));
   };
 
@@ -34,7 +34,23 @@ export function BeforeAfterSlider({
     <div className="space-y-2">
       <div
         ref={containerRef}
+        tabIndex={0}
+        role="slider"
+        aria-label="Before and after comparison"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={position}
+        onKeyDown={(event) => {
+          const changes: Record<string, number> = {
+            ArrowLeft: position - 5, ArrowRight: position + 5,
+            ArrowDown: position - 5, ArrowUp: position + 5, Home: 0, End: 100,
+          };
+          if (!Object.hasOwn(changes, event.key) || isRendering) return;
+          event.preventDefault();
+          setPosition(Math.max(0, Math.min(100, changes[event.key])));
+        }}
         onPointerDown={(e) => {
+          if (isRendering) return;
           setIsDragging(true);
           e.currentTarget.setPointerCapture(e.pointerId);
           updatePosition(e.clientX);
@@ -49,7 +65,7 @@ export function BeforeAfterSlider({
         {/* AFTER */}
         <img
           src={afterImage}
-          alt="AI Redesigned Room"
+          alt="After makeover"
           draggable={false}
           className="absolute inset-0 h-full w-full object-cover"
         />
@@ -84,7 +100,7 @@ export function BeforeAfterSlider({
           </span>
         </div>
 
-        <div className="pointer-events-none absolute top-4 right-4 z-10 flex items-center gap-2">
+        <div className="pointer-events-none absolute top-4 right-4 z-10 flex max-w-[65%] flex-wrap justify-end gap-1 text-right sm:gap-2">
           {renterMode && (
             <span className="border border-[#F5F0EA]/40 bg-[#3E4642]/85 px-3 py-1 text-[10px] font-medium tracking-[0.18em] text-[#F5F0EA] uppercase backdrop-blur-sm">
               Renter-Safe
@@ -97,13 +113,13 @@ export function BeforeAfterSlider({
 
         {/* Rendering veil while the AI paints the After image */}
         {isRendering && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#F4EFEA]/85 backdrop-blur-sm">
+          <div role="status" className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#F4EFEA]/85 backdrop-blur-sm">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#593C2C] border-t-transparent" />
             <p className="font-editorial text-xl italic text-[#2E2925]">
               Painting your After image...
             </p>
             <p className="text-[10px] tracking-[0.16em] text-[#6C635A] uppercase">
-              Gemini is restyling your exact room
+              Applying your latest design brief
             </p>
           </div>
         )}
@@ -111,7 +127,7 @@ export function BeforeAfterSlider({
         {/* Bottom Caption */}
         {!isRendering && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 border border-[#F5F0EA]/30 bg-[#2E2925]/65 px-3.5 py-1 text-[10px] tracking-[0.16em] text-[#F5F0EA] uppercase backdrop-blur-sm">
-            Drag to Compare · {position}%
+            Drag to compare · {position}%
           </div>
         )}
       </div>

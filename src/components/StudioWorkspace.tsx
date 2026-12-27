@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,7 +12,6 @@ import {
   ImagePlus,
   Send,
   ShieldCheck,
-  Sparkles,
   Wand2,
   X,
 } from "lucide-react";
@@ -26,7 +26,9 @@ import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { Reveal } from "./Reveal";
 import { RoomAuditCard } from "./RoomAuditCard";
 import { VoicePromptInput } from "./VoicePromptInput";
-import { compressImageFile } from "@/lib/compressImage";
+import { compressImageFile, prepareRoomImage } from "@/lib/compressImage";
+import { MakeoverKitDialog } from "./MakeoverKitDialog";
+import { SaveMakeoverDialog } from "./SaveMakeoverDialog";
 
 const HERO_SLIDES = [
   {
@@ -81,9 +83,17 @@ const EDITORIAL_STORIES = [
 
 type StudioStep = 1 | 2 | 3;
 type RevealTab = "compare" | "audit" | "plan";
+type ResultSource = "openai" | "gemini" | "openrouter" | "sample" | "no_key" | "fallback";
+type ResultMeta = { source: ResultSource; model?: string; warning?: string; usedMoodboard?: boolean };
+
+function sampleResult(sample = SAMPLE_ROOMS[0]): MakeoverResult {
+  return { ...sample.result, id: sample.id, createdAt: "2026-12-26T00:00:00.000Z" };
+}
 
 export function StudioWorkspace() {
   const [heroIndex, setHeroIndex] = useState(0);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [savedMakeover, setSavedMakeover] = useState<{ result: MakeoverResult; id: string } | null>(null);
   const [studioStep, setStudioStep] = useState<StudioStep>(1);
   const [revealTab, setRevealTab] = useState<RevealTab>("compare");
 
@@ -103,29 +113,21 @@ export function StudioWorkspace() {
   const [tweakText, setTweakText] = useState<string>("");
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isRenderingImage, setIsRenderingImage] = useState<boolean>(false);
-  const [generatedAfterImage, setGeneratedAfterImage] = useState<string | null>(
-    null
-  );
-  const [imageMeta, setImageMeta] = useState<{
-    source: "gemini" | "no_key" | "fallback" | null;
-    model?: string;
-    warning?: string;
-  }>({ source: null });
-  const [showN8nModal, setShowN8nModal] = useState<boolean>(false);
-  const [analysisMeta, setAnalysisMeta] = useState<{
-    source: "gemini" | "no_key" | "fallback" | "sample";
-    model?: string;
-    warning?: string;
-    usedRoomPhoto?: boolean;
-    usedMoodboard?: boolean;
-  }>({ source: "sample" });
-
-  const initialSample = SAMPLE_ROOMS[0];
-  const [activeResult, setActiveResult] = useState<MakeoverResult>({
-    id: initialSample.id,
-    createdAt: "2026-12-26T00:00:00.000Z",
-    ...initialSample.result,
-  });
+  const [imageMeta, setImageMeta] = useState<ResultMeta>({ source: "sample" });
+  const [analysisMeta, setAnalysisMeta] = useState<ResultMeta>({ source: "sample" });
+  const [showN8nModal, setShowN8nModal] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [customRoomName, setCustomRoomName] = useState("");
+  const [pendingUpload, setPendingUpload] = useState(false);
+  const uploadId = useRef(0);
+  const [activeResult, setActiveResult] = useState<MakeoverResult>(() => sampleResult());
+  const [activeRoomImage, setActiveRoomImage] = useState("");
+  const [activeMoodboard, setActiveMoodboard] = useState<string | null>(null);
+  const [activeBrief, setActiveBrief] = useState("");
+  const busy = isGenerating || isRenderingImage || pendingUpload;
+  const currentSample = SAMPLE_ROOMS.find((sample) => sample.id === selectedSampleId) ?? SAMPLE_ROOMS[0];
+  const hasAudit = ["openai", "gemini", "openrouter", "sample"].includes(analysisMeta.source);
+  const canRefine = Boolean(activeRoomImage) && imageMeta.source !== "no_key";
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -134,198 +136,158 @@ export function StudioWorkspace() {
     return () => clearInterval(timer);
   }, []);
 
-  const handleFileUpload = async (
-    file: File | undefined,
-    target: "room" | "vibe"
-  ) => {
+  const handleFileUpload = async (file: File | undefined, target: "room" | "vibe") => {
     if (!file) return;
+    const id = ++uploadId.current;
+    setUploadError("");
+    setPendingUpload(true);
     try {
       const compressed = await compressImageFile(file);
-      if (target === "room") setUploadedRoomImage(compressed);
+      if (id !== uploadId.current) return;
+      if (target === "room") { setUploadedRoomImage(compressed); setCustomRoomName(""); }
       else setPinterestVibeImage(compressed);
     } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          if (target === "room") setUploadedRoomImage(reader.result);
-          else setPinterestVibeImage(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
+      if (id === uploadId.current) setUploadError("Choose a readable JPG, PNG, or WebP image.");
+    } finally {
+      if (id === uploadId.current) setPendingUpload(false);
     }
   };
 
+  const showSamplePreview = (sample = currentSample, warning?: string) => {
+    const preview = sampleResult(sample);
+    setActiveResult({ ...preview, roomName: customRoomName.trim() || preview.roomName });
+    setActiveRoomImage("");
+    setActiveMoodboard(null);
+    setActiveBrief("");
+    setAnalysisMeta({ source: "sample", warning });
+    setImageMeta({ source: "sample" });
+    setTweakText("");
+    setRevealTab("compare");
+    setStudioStep(3);
+  };
+
   const selectSampleRoom = (sampleId: string) => {
-    const found = SAMPLE_ROOMS.find((s) => s.id === sampleId);
-    if (!found) return;
+    const sample = SAMPLE_ROOMS.find((room) => room.id === sampleId);
+    if (!sample) return;
+    uploadId.current++;
+    setPendingUpload(false);
+    setUploadError("");
     setSelectedSampleId(sampleId);
     setUploadedRoomImage(null);
-    setStyleId(found.defaultStyle);
-    setBudgetTier(found.defaultBudget);
-    setActiveResult({
-      id: found.id,
-      createdAt: "2026-12-26T00:00:00.000Z",
-      ...found.result,
-    });
+    setCustomRoomName("");
+    setStyleId(sample.defaultStyle);
+    setBudgetTier(sample.defaultBudget);
   };
 
   const renderAfterImage = async (
     result: MakeoverResult,
-    tweak?: string
-  ): Promise<void> => {
+    roomImage: string,
+    pinterestVibeImage: string | null,
+    voicePrompt: string,
+    tweak?: string,
+  ) => {
     setIsRenderingImage(true);
     try {
       const res = await fetch("/api/redesign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roomImage: result.beforeImage,
+          roomImage, pinterestVibeImage, voicePrompt, tweak,
           imageGenerationPrompt: result.imageGenerationPrompt,
-          tweak,
           styleLabel: result.styleLabel,
+          budgetTier: result.budgetTier,
           renterMode: result.renterMode,
         }),
       });
       const data = await res.json();
-      if (data?.source === "gemini" && data?.imageDataUrl) {
-        setImageMeta({ source: "gemini", model: data.model });
-        setGeneratedAfterImage(data.imageDataUrl);
-        setActiveResult((prev) =>
-          prev.id === result.id
-            ? { ...prev, afterImage: data.imageDataUrl }
-            : prev
-        );
+      if (res.ok && ["openai", "gemini", "openrouter"].includes(data.source) && data.imageDataUrl) {
+        setImageMeta({ source: data.source, model: data.model });
+        setActiveResult((prev) => ({ ...prev, afterImage: data.imageDataUrl }));
+        if (tweak) setTweakText("");
       } else {
         setImageMeta({
-          source: data?.source === "no_key" ? "no_key" : "fallback",
-          warning:
-            data?.warning ||
-            "Could not generate the After image. Showing the curated sample rendering.",
+          source: data.source === "no_key" ? "no_key" : "fallback",
+          warning: data.warning || "The image edit could not be completed. Please try again.",
         });
       }
     } catch {
-      setImageMeta({
-        source: "fallback",
-        warning: "Could not reach /api/redesign. Showing the curated sample rendering.",
-      });
+      setImageMeta({ source: "fallback", warning: "The image edit service could not be reached. Please try again." });
     } finally {
       setIsRenderingImage(false);
     }
   };
 
-  const runPreviewMakeover = async (customNote?: string) => {
+  const runMakeover = async () => {
+    if (busy) return;
     setStudioStep(3);
-    setRevealTab("audit");
+    setRevealTab("compare");
     setIsGenerating(true);
-    setGeneratedAfterImage(null);
-    setImageMeta({ source: null });
+    setTweakText("");
+    const chosenStyle = STYLE_PRESETS.find((style) => style.id === styleId)?.label ?? "Modern Tradition";
+    const styleLabel = pinterestVibeImage ? `${chosenStyle} · Pinterest Moodboard` : chosenStyle;
+    const beforeImage = uploadedRoomImage ?? currentSample.beforeImage;
+    const roomName = customRoomName.trim() || (uploadedRoomImage ? "My Room" : currentSample.name);
+    const result: MakeoverResult = {
+      id: `makeover-${Date.now()}`, roomName, beforeImage, styleLabel, renterMode, budgetTier,
+      afterImage: "", summary: "", overallScoreBefore: 0, overallScoreAfter: 0,
+      auditScores: [], diagnosis: [], currentPalette: [], recommendedPalette: [], actionPlan: [],
+      createdAt: new Date().toISOString(),
+    };
+    setActiveResult(result);
+    setActiveRoomImage("");
+    setActiveMoodboard(pinterestVibeImage);
+    setActiveBrief(voicePrompt);
+    setAnalysisMeta({ source: "fallback" });
+    setImageMeta({ source: "fallback" });
 
-    const chosenStyle =
-      STYLE_PRESETS.find((s) => s.id === styleId)?.label ?? "Modern Tradition";
-    const sample =
-      SAMPLE_ROOMS.find((s) => s.id === selectedSampleId) ?? SAMPLE_ROOMS[0];
-    const effectiveStyle = pinterestVibeImage ? "Pinterest Moodboard" : chosenStyle;
-    const effectiveRoomName = uploadedRoomImage ? "Uploaded Room" : sample.name;
-    const note = customNote || voicePrompt;
-
-    let analysisResult: MakeoverResult;
-
+    let roomImage = "";
+    let meta: ResultMeta;
+    let auditedResult = result;
     try {
+      roomImage = await prepareRoomImage(beforeImage);
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomImage: uploadedRoomImage,
-          pinterestVibeImage,
-          roomName: effectiveRoomName,
-          styleLabel: effectiveStyle,
-          budgetTier,
-          renterMode,
-          voicePrompt: note,
-        }),
+        body: JSON.stringify({ roomImage, pinterestVibeImage, styleLabel, budgetTier, renterMode, voicePrompt }),
       });
 
       const data = await res.json();
-
-      if (data?.source === "gemini" && data?.analysis) {
-        setAnalysisMeta({
-          source: "gemini",
-          model: data.model,
-          usedRoomPhoto: Boolean(data.usedRoomPhoto),
-          usedMoodboard: Boolean(data.usedMoodboard),
-        });
-        analysisResult = {
-          id: `${sample.id}-${Date.now()}`,
-          roomName: effectiveRoomName,
-          beforeImage: uploadedRoomImage ?? sample.beforeImage,
-          afterImage: sample.afterImage,
-          styleLabel: pinterestVibeImage ? "Pinterest Vibe" : chosenStyle,
-          renterMode,
-          budgetTier,
-          createdAt: new Date().toISOString(),
-          summary: data.analysis.summary,
-          overallScoreBefore: data.analysis.overallScoreBefore,
-          overallScoreAfter: data.analysis.overallScoreAfter,
-          auditScores: data.analysis.auditScores,
-          diagnosis: data.analysis.diagnosis,
-          currentPalette: data.analysis.currentPalette,
-          recommendedPalette: data.analysis.recommendedPalette,
-          actionPlan: data.analysis.actionPlan,
-          imageGenerationPrompt: data.analysis.imageGenerationPrompt,
-        };
+      if (res.ok && ["openai", "gemini", "openrouter"].includes(data.source) && data.analysis) {
+        auditedResult = { ...result, ...data.analysis };
+        meta = { source: data.source, model: data.model, usedMoodboard: data.usedMoodboard };
       } else {
-        setAnalysisMeta({
-          source: data?.source === "no_key" ? "no_key" : "fallback",
-          warning:
-            data?.warning ||
-            "Showing curated sample audit. Check your GEMINI_API_KEY in .env.local.",
-        });
-        analysisResult = {
-          ...sample.result,
-          id: `${sample.id}-${Date.now()}`,
-          roomName: effectiveRoomName,
-          createdAt: new Date().toISOString(),
-          beforeImage: uploadedRoomImage ?? sample.beforeImage,
-          afterImage: sample.afterImage,
-          styleLabel: pinterestVibeImage ? "Pinterest Vibe" : chosenStyle,
-          renterMode,
-          budgetTier,
-          summary: note
-            ? `Tailored for "${note}" in ${
-                renterMode ? "Renter-Safe" : "Full Heritage"
-              } mode (${chosenStyle}). ${sample.result.summary}`
-            : sample.result.summary,
+        meta = {
+          source: data.source === "no_key" ? "no_key" : "fallback",
+          warning: data.warning || "The live room audit could not be completed.",
         };
       }
     } catch {
-      setAnalysisMeta({
-        source: "fallback",
-        warning: "Could not reach /api/analyze. Showing curated preview audit.",
-      });
-      analysisResult = {
-        ...sample.result,
-        id: `${sample.id}-${Date.now()}`,
-        roomName: effectiveRoomName,
-        createdAt: new Date().toISOString(),
-        beforeImage: uploadedRoomImage ?? sample.beforeImage,
-        afterImage: sample.afterImage,
-        styleLabel: pinterestVibeImage ? "Pinterest Vibe" : chosenStyle,
-        renterMode,
-        budgetTier,
-      };
+      meta = { source: "fallback", warning: "The room photo could not be prepared or the audit service could not be reached." };
+    } finally {
+      setIsGenerating(false);
     }
 
-    setIsGenerating(false);
-    setActiveResult(analysisResult);
-    void renderAfterImage(analysisResult, note || undefined);
+    if (meta.source === "no_key") {
+      if (!uploadedRoomImage) {
+        showSamplePreview(currentSample, "Live AI is disabled. This sample uses a prebuilt brief and result.");
+      } else {
+        setAnalysisMeta(meta);
+        setImageMeta({ source: "no_key" });
+      }
+      return;
+    }
+
+    setAnalysisMeta(meta);
+    setActiveResult(auditedResult);
+    if (roomImage) {
+      setActiveRoomImage(roomImage);
+      await renderAfterImage(auditedResult, roomImage, pinterestVibeImage, voicePrompt);
+    }
   };
 
   const scrollToStudio = () => {
     document.getElementById("studio")?.scrollIntoView({ behavior: "smooth" });
   };
-
-  const currentSample =
-    SAMPLE_ROOMS.find((s) => s.id === selectedSampleId) ?? SAMPLE_ROOMS[0];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4EFEA] text-[#2E2925]">
@@ -336,7 +298,7 @@ export function StudioWorkspace() {
             href="#"
             className="font-editorial text-lg tracking-[0.28em] text-[#F5F0EA] uppercase sm:text-xl"
           >
-            Atelier AI
+            Artisloft
           </a>
 
           <nav className="hidden items-center gap-7 text-[11px] font-normal tracking-[0.16em] text-[#F5F0EA]/85 uppercase md:flex">
@@ -346,16 +308,12 @@ export function StudioWorkspace() {
             <a href="#heritage" className="hover:text-[#F5F0EA] transition-colors">
               Philosophy
             </a>
+            <Link href="/gallery" className="hover:text-[#F5F0EA] transition-colors">
+              Gallery
+            </Link>
             <a href="#studio" className="hover:text-[#F5F0EA] transition-colors">
               Makeover Studio
             </a>
-            <button
-              type="button"
-              onClick={() => setShowN8nModal(true)}
-              className="border border-[#F5F0EA]/35 px-3.5 py-1.5 text-[10px] tracking-[0.2em] text-[#F5F0EA] hover:bg-[#F5F0EA] hover:text-[#3E4642] transition-colors"
-            >
-              Send Kit (n8n)
-            </button>
           </nav>
 
           <button
@@ -552,7 +510,7 @@ export function StudioWorkspace() {
             </p>
             <p className="text-sm font-light leading-relaxed text-[#F5F0EA]/85">
               Most AI interior tools erase your life and show cold, unaffordable
-              showrooms. AtelierAI starts with how your family actually
+              showrooms. Artisloft starts with how your family actually
               lives—keeping the furniture you cherish, respecting rented flats,
               and guiding every change in realistic ₹ budgets with voice input.
             </p>
@@ -579,7 +537,7 @@ export function StudioWorkspace() {
           <div className="space-y-6 text-center">
             <div>
               <p className="text-[10px] font-medium tracking-[0.24em] text-[#593C2C] uppercase">
-                Guided Atelier
+                Guided Studio
               </p>
               <h2 className="font-editorial mt-1 text-4xl text-[#2E2925] sm:text-5xl">
                 The Makeover <span className="italic">Studio</span>
@@ -601,7 +559,11 @@ export function StudioWorkspace() {
                   <div key={step} className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setStudioStep(step)}
+                      disabled={busy || (step === 3 && Boolean(uploadedRoomImage) && activeResult.beforeImage !== uploadedRoomImage)}
+                      onClick={() => {
+                        if (step === 3 && !uploadedRoomImage && activeResult.beforeImage !== currentSample.beforeImage) showSamplePreview();
+                        else setStudioStep(step);
+                      }}
                       className={`text-[11px] font-medium tracking-[0.16em] uppercase transition-colors ${
                         isActive
                           ? "text-[#593C2C] underline underline-offset-8 decoration-[#593C2C]"
@@ -619,6 +581,9 @@ export function StudioWorkspace() {
             </div>
           </div>
 
+          {uploadError && <p role="alert" className="text-sm text-[#8B3A2B]">{uploadError}</p>}
+          {pendingUpload && <p role="status" className="text-sm text-[#6C635A]">Preparing image…</p>}
+
           {/* STEP 1: Upload Your Space */}
           {studioStep === 1 && (
             <div className="border border-[#2E2925]/12 bg-[#FCF9F6] p-7 sm:p-10 space-y-8">
@@ -633,13 +598,19 @@ export function StudioWorkspace() {
                 </p>
               </div>
 
-              <label className="group mx-auto flex max-w-2xl cursor-pointer flex-col items-center justify-center gap-3 border border-dashed border-[#2E2925]/25 bg-[#F4EFEA]/60 px-6 py-10 text-center hover:border-[#593C2C] transition-colors">
+              <label
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void handleFileUpload(event.dataTransfer.files[0], "room");
+                }}
+                className="group mx-auto flex max-w-2xl cursor-pointer flex-col items-center justify-center gap-3 border border-dashed border-[#2E2925]/25 bg-[#F4EFEA]/60 px-6 py-10 text-center hover:border-[#593C2C] transition-colors">
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) =>
-                    handleFileUpload(e.target.files?.[0], "room")
+                    { void handleFileUpload(e.target.files?.[0], "room"); e.target.value = ""; }
                   }
                 />
                 {uploadedRoomImage ? (
@@ -647,7 +618,7 @@ export function StudioWorkspace() {
                     <img
                       src={uploadedRoomImage}
                       alt="Uploaded room"
-                      className="h-44 w-72 object-cover border border-[#2E2925]/15 shadow-sm"
+                      className="h-44 w-full max-w-72 object-cover border border-[#2E2925]/15 shadow-sm"
                     />
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#3E4642]">
                       <Check className="h-4 w-4" /> Photo ready · Click to swap
@@ -665,10 +636,19 @@ export function StudioWorkspace() {
                       </span>
                     </p>
                     <p className="text-[11px] tracking-[0.1em] text-[#6C635A] uppercase">
-                      JPG, PNG or phone photo · Kept private in your session
+                      JPG, PNG or WebP · Sent to the selected AI provider for live makeovers
                     </p>
                   </>
                 )}
+              </label>
+
+              <label className="mx-auto block max-w-2xl space-y-2 text-sm text-[#3E4642]">
+                <span>Room name</span>
+                <input type="text" maxLength={120} value={customRoomName}
+                  onChange={event => setCustomRoomName(event.target.value)}
+                  placeholder={uploadedRoomImage ? "e.g. Family Living Room" : currentSample.name}
+                  className="block w-full border border-[#2E2925]/20 bg-[#FCF9F6] px-3 py-2.5 text-[#2E2925]" />
+                <span className="block text-xs text-[#6C635A]">Used in your saved makeover and email.</span>
               </label>
 
               {/* Visual Sample Cards */}
@@ -717,9 +697,20 @@ export function StudioWorkspace() {
                 </div>
               </div>
 
-              <div className="flex justify-center pt-2">
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                {!uploadedRoomImage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => showSamplePreview()}
+                    className="border border-[#3E4642]/30 px-5 py-3.5 text-[11px] font-medium uppercase tracking-[0.18em] text-[#3E4642] hover:border-[#3E4642]"
+                  >
+                    Preview Sample
+                  </button>
+                )}
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => setStudioStep(2)}
                   className="inline-flex items-center gap-2.5 border border-[#3E4642] bg-[#3E4642] px-8 py-3.5 text-[11px] font-medium tracking-[0.22em] text-[#F5F0EA] uppercase hover:bg-[#593C2C] hover:border-[#593C2C] transition-colors"
                 >
@@ -742,9 +733,7 @@ export function StudioWorkspace() {
                   <p className="mt-1 text-xs text-[#6C635A]">
                     Selected space:{" "}
                     <strong className="text-[#2E2925]">
-                      {uploadedRoomImage
-                        ? "Your Uploaded Room"
-                        : currentSample.name}
+                      {customRoomName.trim() || (uploadedRoomImage ? "My Room" : currentSample.name)}
                     </strong>
                   </p>
                 </div>
@@ -777,6 +766,7 @@ export function StudioWorkspace() {
                     <button
                       type="button"
                       role="switch"
+                      aria-label="Renter-Safe Mode"
                       aria-checked={renterMode}
                       onClick={() => setRenterMode((v) => !v)}
                       className={`relative h-6 w-11 shrink-0 transition-colors ${
@@ -833,10 +823,10 @@ export function StudioWorkspace() {
                         : "Steal Pinterest Vibe"}
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp"
                         className="hidden"
                         onChange={(e) =>
-                          handleFileUpload(e.target.files?.[0], "vibe")
+                          { void handleFileUpload(e.target.files?.[0], "vibe"); e.target.value = ""; }
                         }
                       />
                     </label>
@@ -856,7 +846,13 @@ export function StudioWorkspace() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPinterestVibeImage(null)}
+                        aria-label="Remove Pinterest moodboard"
+                        onClick={() => {
+                          uploadId.current++;
+                          setPendingUpload(false);
+                          setUploadError("");
+                          setPinterestVibeImage(null);
+                        }}
                         className="text-[#593C2C]"
                       >
                         <X className="h-4 w-4" />
@@ -899,7 +895,8 @@ export function StudioWorkspace() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => runPreviewMakeover()}
+                  disabled={busy}
+                  onClick={() => void runMakeover()}
                   className="inline-flex items-center gap-2 border border-[#3E4642] bg-[#3E4642] px-8 py-3.5 text-[11px] font-medium tracking-[0.22em] text-[#F5F0EA] uppercase hover:bg-[#593C2C] hover:border-[#593C2C] transition-colors"
                 >
                   <Wand2 className="h-3.5 w-3.5" />
@@ -912,6 +909,20 @@ export function StudioWorkspace() {
           {/* STEP 3: Calm Tabbed Reveal (Zero Clutter) */}
           {studioStep === 3 && (
             <div className="space-y-6">
+              <label className="block max-w-md space-y-2 text-sm text-[#3E4642]">
+                <span>Room name</span>
+                <input type="text" maxLength={120} disabled={busy} value={activeResult.roomName}
+                  onChange={event => {
+                    const roomName = event.target.value;
+                    setCustomRoomName(roomName);
+                    setActiveResult(previous => ({ ...previous, roomName }));
+                  }}
+                  onBlur={() => setActiveResult(previous => {
+                    const roomName = previous.roomName.trim() || "My Room";
+                    return roomName === previous.roomName ? previous : { ...previous, roomName };
+                  })}
+                  className="block w-full border border-[#2E2925]/20 bg-[#FCF9F6] px-3 py-2.5 text-[#2E2925]" />
+              </label>
               {/* Top Action Strip */}
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2E2925]/12 pb-4">
                 <div className="flex flex-wrap gap-2">
@@ -943,7 +954,8 @@ export function StudioWorkspace() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setStudioStep(2)}
+                    disabled={busy}
+                  onClick={() => setStudioStep(2)}
                     className="inline-flex items-center gap-1.5 border border-[#2E2925]/20 px-4 py-2 text-[10px] font-medium tracking-[0.18em] text-[#2E2925] uppercase hover:border-[#593C2C] transition-colors"
                   >
                     <ArrowLeft className="h-3 w-3" />
@@ -951,6 +963,15 @@ export function StudioWorkspace() {
                   </button>
                   <button
                     type="button"
+                    disabled={busy || !activeResult.afterImage}
+                    onClick={() => setShowSaveDialog(true)}
+                    className="border border-[#3E4642] bg-[#3E4642] px-4 py-2 text-[10px] font-medium tracking-[0.18em] text-[#F5F0EA] uppercase disabled:opacity-50"
+                  >
+                    Save / Share
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || (!hasAudit && !activeResult.afterImage)}
                     onClick={() => setShowN8nModal(true)}
                     className="inline-flex items-center gap-1.5 border border-[#593C2C] bg-[#593C2C] px-4 py-2 text-[10px] font-medium tracking-[0.18em] text-[#F5F0EA] uppercase hover:bg-[#3E4642] hover:border-[#3E4642] transition-colors"
                   >
@@ -960,107 +981,112 @@ export function StudioWorkspace() {
                 </div>
               </div>
 
-              {/* Analysis Source Banner */}
-              {analysisMeta.source === "gemini" && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border border-[#3E4642]/25 bg-[#3E4642]/8 px-4 py-2.5 text-xs text-[#2E2925]">
-                  <span className="font-medium text-[#3E4642]">
-                    Live Gemini Vision ({analysisMeta.model})
-                    {analysisMeta.usedRoomPhoto ? " · Analyzed your room photo" : " · Analyzed room brief"}
-                    {analysisMeta.usedMoodboard ? " + Pinterest moodboard" : ""}
-                  </span>
-                  <span className="text-[10px] tracking-[0.16em] text-[#593C2C] uppercase">
-                    Harmony {activeResult.overallScoreBefore} → {activeResult.overallScoreAfter}/100
-                  </span>
+              {isGenerating ? (
+                <div role="status" className="flex flex-col items-center gap-3 border border-[#2E2925]/15 bg-[#FCF9F6] px-4 py-16 text-center">
+                  <span className="h-8 w-8 animate-spin rounded-full border-2 border-[#593C2C] border-t-transparent" />
+                  <p className="font-editorial text-2xl italic">Analyzing lighting, layout and budget…</p>
                 </div>
-              )}
-
-              {(analysisMeta.source === "no_key" || analysisMeta.source === "fallback") && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border border-[#B89364]/45 bg-[#B89364]/12 px-4 py-2.5 text-xs text-[#593C2C]">
-                  <span>
-                    <strong>Preview Audit:</strong> {analysisMeta.warning}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#6C635A]">
-                    .env.local → GEMINI_API_KEY
-                  </span>
-                </div>
-              )}
-
-              {/* Active Tab Content */}
-              {isGenerating && (
-                <div className="flex flex-col items-center justify-center gap-3 border border-[#2E2925]/15 bg-[#FCF9F6] py-20">
-                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#593C2C] border-t-transparent" />
-                  <p className="font-editorial text-2xl italic text-[#2E2925]">
-                    Analyzing lighting, layout &amp; budget with Gemini...
+              ) : (
+                <>
+                  <p role="status" className="border border-[#3E4642]/25 bg-[#3E4642]/8 px-4 py-2.5 text-xs text-[#3E4642]">
+                    {["openai", "gemini", "openrouter"].includes(analysisMeta.source)
+                      ? `Live room audit by ${analysisMeta.model}${analysisMeta.usedMoodboard ? " · Pinterest moodboard included" : ""}`
+                      : analysisMeta.warning || "Curated sample · Prebuilt makeover, audit and action plan"}
                   </p>
-                  <p className="text-[11px] tracking-[0.12em] text-[#6C635A] uppercase">
-                    Usually completes in 3–6 seconds
-                  </p>
-                </div>
-              )}
 
-              {!isGenerating && revealTab === "compare" && (
-                <div className="space-y-4">
-                  <BeforeAfterSlider
-                    beforeImage={activeResult.beforeImage}
-                    afterImage={activeResult.afterImage}
-                    styleLabel={activeResult.styleLabel}
-                    renterMode={activeResult.renterMode}
-                    isRendering={isRenderingImage}
-                  />
+                  {revealTab === "compare" && (
+                    <div className="space-y-4">
+                      {activeResult.afterImage ? (
+                        <BeforeAfterSlider
+                          key={activeResult.id}
+                          beforeImage={activeResult.beforeImage}
+                          afterImage={activeResult.afterImage}
+                          styleLabel={activeResult.styleLabel}
+                          renterMode={activeResult.renterMode}
+                          isRendering={isRenderingImage}
+                        />
+                      ) : (
+                        <div className="relative aspect-[16/10] overflow-hidden border border-[#2E2925]/15 bg-[#EAE2D9]">
+                          <img src={activeResult.beforeImage} alt="Original room" className="h-full w-full object-cover" />
+                          <div role="status" className="absolute inset-x-0 bottom-0 bg-[#2E2925]/80 p-4 text-center text-sm text-[#F5F0EA]">
+                            {isRenderingImage ? "Rendering your makeover…" : "Original room · No after image yet"}
+                          </div>
+                        </div>
+                      )}
 
-                  {imageMeta.source === "gemini" && !isRenderingImage && (
-                    <p className="border border-[#3E4642]/25 bg-[#3E4642]/8 px-4 py-2 text-[11px] text-[#3E4642]">
-                      After image generated live by {imageMeta.model}. Drag the
-                      slider to compare.
-                    </p>
+                      {!isRenderingImage && (imageMeta.warning || imageMeta.model) && (
+                        <p role="status" className="border border-[#B89364]/45 bg-[#B89364]/12 px-4 py-2 text-xs text-[#593C2C]">
+                          {imageMeta.warning || `After image generated by ${imageMeta.model}.`}
+                          {imageMeta.warning && activeResult.afterImage && " Showing the last successful render."}
+                        </p>
+                      )}
+
+                      {!activeResult.afterImage && !isRenderingImage && !canRefine && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            selectSampleRoom(currentSample.id);
+                            showSamplePreview();
+                          }}
+                          className="border border-[#3E4642] px-5 py-2 text-xs text-[#3E4642]"
+                        >
+                          Try a Sample Makeover
+                        </button>
+                      )}
+
+                      {canRefine && !activeResult.afterImage && !isRenderingImage && (
+                        <button
+                          type="button"
+                          onClick={() => void renderAfterImage(activeResult, activeRoomImage, activeMoodboard, activeBrief)}
+                          className="border border-[#3E4642] px-5 py-2 text-xs text-[#3E4642]"
+                        >
+                          Retry Image
+                        </button>
+                      )}
+
+                      {canRefine && (
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            if (!tweakText.trim() || busy) return;
+                            const input = activeResult.afterImage || activeRoomImage;
+                            void renderAfterImage(activeResult, input, activeMoodboard, activeBrief, tweakText.trim());
+                          }}
+                          className="space-y-3 border border-[#2E2925]/12 bg-[#FCF9F6] p-4"
+                        >
+                          <VoicePromptInput
+                            label="Refine this room"
+                            placeholder="Add a warm floor lamp in the corner"
+                            value={tweakText}
+                            onChange={setTweakText}
+                            disabled={busy}
+                            showSuggestions={false}
+                          />
+                          <button
+                            type="submit"
+                            disabled={busy || !tweakText.trim()}
+                            className="border border-[#3E4642] px-5 py-2 text-[10px] font-medium tracking-[0.2em] text-[#3E4642] uppercase hover:bg-[#3E4642] hover:text-[#F5F0EA] disabled:opacity-50"
+                          >
+                            {isRenderingImage ? "Rendering…" : "Tweak This"}
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   )}
 
-                  {(imageMeta.source === "no_key" || imageMeta.source === "fallback") &&
-                    !isRenderingImage && (
-                      <p className="border border-[#B89364]/45 bg-[#B89364]/12 px-4 py-2 text-[11px] text-[#593C2C]">
-                        <strong>Preview Rendering:</strong> {imageMeta.warning}
-                      </p>
-                    )}
+                  {revealTab === "audit" && (hasAudit
+                    ? <RoomAuditCard result={activeResult} />
+                    : <p className="text-sm">A completed live room audit will appear here.</p>)}
 
-                  {/* Clean Refine Bar */}
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!tweakText.trim() || isRenderingImage) return;
-                      const tweak = tweakText.trim();
-                      setTweakText("");
-                      void renderAfterImage(activeResult, tweak);
-                    }}
-                    className="flex flex-col gap-2 border border-[#2E2925]/12 bg-[#FCF9F6] p-3 sm:flex-row sm:items-center"
-                  >
-                    <div className="flex flex-1 items-center gap-2 px-1">
-                      <Sparkles className="h-4 w-4 shrink-0 text-[#593C2C]" />
-                      <input
-                        type="text"
-                        value={tweakText}
-                        onChange={(e) => setTweakText(e.target.value)}
-                        placeholder='Tweak this room: "Add brass lamps" or "Make it more kid-friendly"'
-                        className="w-full bg-transparent text-sm text-[#2E2925] placeholder:text-[#9C9288] focus:outline-none"
+                  {revealTab === "plan" && (hasAudit
+                    ? <ActionPlanCard
+                        key={activeResult.id}
+                        items={activeResult.actionPlan}
+                        roomKey={analysisMeta.source === "sample" ? activeResult.roomName : activeResult.id}
                       />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={isRenderingImage}
-                      className="shrink-0 border border-[#3E4642] px-5 py-2 text-[10px] font-medium tracking-[0.2em] text-[#3E4642] uppercase hover:bg-[#3E4642] hover:text-[#F5F0EA] transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isRenderingImage ? "Rendering..." : "Tweak This"}
-                    </button>
-                  </form>
-                </div>
-              )}
-
-              {!isGenerating && revealTab === "audit" && <RoomAuditCard result={activeResult} />}
-
-              {!isGenerating && revealTab === "plan" && (
-                <ActionPlanCard
-                  items={activeResult.actionPlan}
-                  roomKey={activeResult.roomName}
-                />
+                    : <p className="text-sm">The action plan is available after a room audit.</p>)}
+                </>
               )}
             </div>
           )}
@@ -1071,12 +1097,12 @@ export function StudioWorkspace() {
       <section className="bg-[#3E4642] px-6 py-20 text-center text-[#F5F0EA] sm:py-24">
         <Reveal className="mx-auto max-w-3xl space-y-5">
           <blockquote className="font-editorial text-2xl italic leading-relaxed sm:text-4xl">
-            &ldquo;AtelierAI turns everyday rooms into warm, layered,
+            &ldquo;Artisloft turns everyday rooms into warm, layered,
             memory-filled family homes—without breaking your budget or your
             lease.&rdquo;
           </blockquote>
           <p className="text-[10px] tracking-[0.26em] text-[#F5F0EA]/70 uppercase">
-            Built for Hackathon Demo Day · Powered by Gemini &amp; n8n
+            Hackathon Demo Day · AI-powered studio
           </p>
         </Reveal>
       </section>
@@ -1085,7 +1111,7 @@ export function StudioWorkspace() {
       <footer className="bg-[#F4EFEA] py-14 text-[#2E2925]">
         <div className="mx-auto max-w-7xl px-5 sm:px-8 space-y-10">
           <p className="font-editorial text-2xl tracking-[0.28em] uppercase text-[#593C2C]">
-            Atelier AI
+            Artisloft
           </p>
           <div className="grid gap-8 border-t border-[#2E2925]/12 pt-8 text-xs text-[#6C635A] sm:grid-cols-4">
             <div className="space-y-2">
@@ -1101,6 +1127,9 @@ export function StudioWorkspace() {
               <a href="#studio" className="block hover:text-[#593C2C]">
                 Makeover Studio
               </a>
+              <Link href="/gallery" className="block hover:text-[#593C2C]">
+                Recent Makeovers
+              </Link>
             </div>
             <div className="space-y-2">
               <p className="text-[10px] font-medium tracking-[0.2em] text-[#2E2925] uppercase">
@@ -1115,9 +1144,10 @@ export function StudioWorkspace() {
               <p className="text-[10px] font-medium tracking-[0.2em] text-[#2E2925] uppercase">
                 Integrations
               </p>
-              <p>Google Gemini Vision</p>
+              <p>Gemini, OpenAI or OpenRouter</p>
               <p>n8n Makeover Kit</p>
-              <p>Vercel Deployment</p>
+              <p>Supabase · Save and share</p>
+              <p>Vercel-ready</p>
             </div>
             <div className="space-y-3">
               <p className="text-[10px] font-medium tracking-[0.2em] text-[#2E2925] uppercase">
@@ -1125,53 +1155,34 @@ export function StudioWorkspace() {
               </p>
               <button
                 type="button"
-                onClick={() => setShowN8nModal(true)}
+                disabled={busy || (!hasAudit && !activeResult.afterImage)}
+                    onClick={() => setShowN8nModal(true)}
                 className="inline-flex items-center gap-2 border border-[#3E4642] px-4 py-2 text-[10px] font-medium tracking-[0.18em] text-[#3E4642] uppercase hover:bg-[#3E4642] hover:text-[#F5F0EA] transition-colors"
               >
                 <Send className="h-3 w-3" />
-                Trigger n8n Workflow
+                Open Makeover Kit
               </button>
             </div>
           </div>
           <p className="text-[10px] tracking-[0.16em] text-[#8A7F73] uppercase">
-            © 2026 AtelierAI Studio · Crafted with warmth for Demo Day
+            © 2026 Artisloft Studio · Crafted with warmth for Demo Day
           </p>
         </div>
       </footer>
 
-      {/* n8n Preview Modal (Checkpoint 4) */}
+      {showSaveDialog && (
+        <SaveMakeoverDialog result={activeResult} onClose={() => setShowSaveDialog(false)}
+          onSaved={id => setSavedMakeover({ result: activeResult, id })} />
+      )}
       {showN8nModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2E2925]/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md border border-[#2E2925]/20 bg-[#FCF9F6] p-7 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#2E2925]/10 pb-3">
-              <h3 className="font-editorial text-2xl text-[#2E2925]">
-                Send Makeover <span className="italic">Kit</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowN8nModal(false)}
-                className="text-[#6C635A] hover:text-[#2E2925]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-xs leading-relaxed text-[#6C635A]">
-              In <strong className="text-[#593C2C]">Checkpoint 4</strong>, this
-              button will trigger your live n8n Webhook to email or message your
-              full Room Audit, Before/After summary, and Keep/Move/Buy links.
-            </p>
-            <div className="border border-[#2E2925]/15 bg-[#F4EFEA] p-3 font-mono text-[11px] text-[#3E4642] overflow-x-auto">
-              {`{ "room": "${activeResult.roomName}", "renterSafe": ${activeResult.renterMode}, "items": ${activeResult.actionPlan.length} }`}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowN8nModal(false)}
-              className="w-full border border-[#3E4642] bg-[#3E4642] py-2.5 text-[10px] font-medium tracking-[0.22em] text-[#F5F0EA] uppercase hover:bg-[#593C2C] hover:border-[#593C2C] transition-colors"
-            >
-              Close Preview
-            </button>
-          </div>
-        </div>
+        <MakeoverKitDialog
+          result={activeResult}
+          savedId={savedMakeover?.result === activeResult ? savedMakeover.id : undefined}
+          onSaved={id => setSavedMakeover({ result: activeResult, id })}
+          auditSource={analysisMeta.source}
+          imageSource={imageMeta.source}
+          onClose={() => setShowN8nModal(false)}
+        />
       )}
     </div>
   );
